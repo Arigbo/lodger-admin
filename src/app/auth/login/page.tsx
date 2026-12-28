@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { auth, db, googleProvider } from '@/lib/firebase';
 import { signInWithEmailAndPassword, signInWithPopup, User } from 'firebase/auth';
-import { doc, getDoc, getDocs, query, collection, setDoc } from 'firebase/firestore';
+import { doc, getDocs, query, collection, setDoc } from 'firebase/firestore';
+import { isAdminUser } from '@/lib/admin-check';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck, Loader2, AlertCircle, X, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
@@ -17,16 +18,17 @@ export default function LoginPage() {
     const [isRedirecting, setIsRedirecting] = useState(false);
     const router = useRouter();
 
+    // The admin layout signs out non-admins and sends them here with ?denied=1.
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('denied')) {
+            setError('This account does not have admin access.');
+        }
+    }, []);
+
     const checkAdminLimit = async () => {
         const q = query(collection(db, 'admin_users'));
         const snapshot = await getDocs(q);
         return snapshot.size;
-    };
-
-    const isAuthorizedAdmin = async (uid: string) => {
-        const docRef = doc(db, 'admin_users', uid);
-        const docSnap = await getDoc(docRef);
-        return docSnap.exists();
     };
 
     const simulateIndustrialRedirect = async (path: string) => {
@@ -36,7 +38,7 @@ export default function LoginPage() {
     };
 
     const handleAuthAction = async (user: User) => {
-        const authorized = await isAuthorizedAdmin(user.uid);
+        const authorized = await isAdminUser(user);
 
         if (authorized) {
             await simulateIndustrialRedirect('/overview');
