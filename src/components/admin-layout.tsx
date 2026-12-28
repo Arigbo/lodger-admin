@@ -108,12 +108,27 @@ export default function AdminLayout({
           setNotifications((prev) => [newReport, ...prev]);
           setShowBadge(true);
 
-          // Trigger email notification via API
-          fetch("/api/notify-admin", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ report: newReport }),
-          }).catch((err) => console.error("Email notification failed:", err));
+          // Trigger email notification via API, as the signed-in admin
+          user
+            .getIdToken()
+            .then((idToken: string) =>
+              fetch("/api/notify-admin", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ report: newReport }),
+              }),
+            )
+            .then((res: Response) => {
+              if (!res.ok) {
+                console.error("Email notification failed:", res.status);
+              }
+            })
+            .catch((err: unknown) =>
+              console.error("Email notification failed:", err),
+            );
         }
       });
     });

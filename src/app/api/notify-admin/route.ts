@@ -1,8 +1,16 @@
 import { NextResponse } from 'next/server';
+import { jsonError, requireAdmin } from '@/lib/require-admin';
 
 export async function POST(request: Request) {
     try {
-        const { report } = await request.json();
+        // Only a signed-in admin's console may trigger admin notifications.
+        const { response } = await requireAdmin(request);
+        if (response) return response;
+
+        const { report } = await request.json().catch(() => ({}));
+        if (!report || typeof report !== 'object') {
+            return jsonError('Report is required', 400);
+        }
 
         console.log('--- ADMIN NOTIFICATION TRIGGERED ---');
         console.log(`New Report ID: ${report.id}`);

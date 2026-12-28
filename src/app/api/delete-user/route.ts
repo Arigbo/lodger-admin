@@ -1,44 +1,15 @@
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
-
-// Same rule as the main app's firestore.rules isAdmin(): a doc in admin_users/{uid},
-// or the main admin address, which counts only once verified (anyone can create an
-// unverified account with any address).
-const MAIN_ADMIN_EMAIL = 'admin@lodger.com';
-
-function jsonError(error: string, status: number) {
-    return NextResponse.json({ success: false, error }, { status });
-}
+import { jsonError, requireAdmin } from '@/lib/require-admin';
 
 export async function POST(request: Request) {
     try {
-        // 1. Authenticate the caller with their Firebase ID token.
-        const header = request.headers.get('authorization') || '';
-        const match = header.match(/^Bearer\s+(.+)$/i);
-        if (!match) {
-            return jsonError('Missing or malformed Authorization header', 401);
-        }
-
-        if (!adminAuth || !adminDb) {
-            console.error('Firebase Admin not initialized. Check environment variables.');
-            return jsonError('Internal Server Error: Database not available', 500);
-        }
-
-        let caller: { uid: string; email?: string; email_verified?: boolean };
-        try {
-            caller = await adminAuth.verifyIdToken(match[1].trim());
-        } catch {
-            return jsonError('Invalid or expired ID token', 401);
-        }
-
-        // 2. Only admins may delete users.
-        const isMainAdmin = caller.email === MAIN_ADMIN_EMAIL && caller.email_verified === true;
-        const isListedAdmin = isMainAdmin
-            ? false
-            : (await adminDb.collection('admin_users').doc(caller.uid).get()).exists;
-        if (!isMainAdmin && !isListedAdmin) {
-            return jsonError('Forbidden: admin access required', 403);
-        }
+        // 1-2. Only a signed-in admin may delete users.
+        const { caller, response } = await requireAdmin(request);
+        if (response) return response;
+        // requireAdmin has already checked that Firebase Admin is initialized.
+        const auth = adminAuth!;
+        const db = adminDb!;
 
         const { userId } = await request.json().catch(() => ({}));
 
@@ -54,7 +25,7 @@ export async function POST(request: Request) {
 
         // 3. Delete from Firebase Auth
         try {
-            await adminAuth.deleteUser(userId);
+            await auth.deleteUser(userId);
             console.log(`Successfully deleted user ${userId} from Firebase Auth`);
         } catch (authError: any) {
             // If user doesn't exist in Auth, we might still want to delete the Doc
@@ -65,7 +36,7 @@ export async function POST(request: Request) {
         }
 
         // 4. Delete from Firestore
-        const userRef = adminDb.collection('users').doc(userId);
+        const userRef = db.collection('users').doc(userId);
         await userRef.collection('private').doc('details').delete();
         await userRef.delete();
         console.log(`Successfully deleted user ${userId} document from Firestore`);
