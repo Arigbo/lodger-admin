@@ -45,6 +45,7 @@ import {
   Send,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { withPrivateDetails } from "@/lib/user-private";
 import { where } from "firebase/firestore";
 
 interface UserProfile {
@@ -561,7 +562,10 @@ function ReportDetailDialog({
       try {
         const userDoc = await getDoc(doc(db, "users", report.reportedUserId));
         if (userDoc.exists()) {
-          const userData = { id: userDoc.id, ...userDoc.data() } as UserProfile;
+          // Email and the ban flag are in the user's private details.
+          const [userData] = await withPrivateDetails([
+            { id: userDoc.id, ...userDoc.data() } as UserProfile,
+          ]);
           setUser(userData);
 
           if (userData.role === "landlord") {

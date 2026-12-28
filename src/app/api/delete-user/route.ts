@@ -29,7 +29,9 @@ export async function POST(request: Request) {
         }
 
         // 2. Delete from Firestore
-        await adminDb.collection('users').doc(userId).delete();
+        const userRef = adminDb.collection('users').doc(userId);
+        await userRef.collection('private').doc('details').delete();
+        await userRef.delete();
         console.log(`Successfully deleted user ${userId} document from Firestore`);
 
         // 3. INTEGRATION POINT: Send notification email

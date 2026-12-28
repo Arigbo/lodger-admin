@@ -34,6 +34,7 @@ import {
   Send,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { privateDetailsRef, withPrivateDetails } from "@/lib/user-private";
 import { auth } from "@/lib/firebase";
 import { addDoc, serverTimestamp } from "firebase/firestore";
 
@@ -69,7 +70,8 @@ export default function UsersPage() {
           id: doc.id,
           ...doc.data(),
         })) as UserProfile[];
-        setUsers(usersList);
+        // Emails are in each user's private details.
+        setUsers(await withPrivateDetails(usersList));
       } catch (err: any) {
         console.error("Error fetching users:", err);
         setError(err.message || "Unknown error fetching data");
@@ -87,6 +89,7 @@ export default function UsersPage() {
       )
     ) {
       try {
+        await deleteDoc(privateDetailsRef(userId));
         await deleteDoc(doc(db, "users", userId));
         setUsers(users.filter((u) => u.id !== userId));
       } catch (error) {
