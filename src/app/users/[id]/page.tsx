@@ -205,18 +205,20 @@ export default function UserProfilePage() {
     )
       return;
     try {
-      if (!auth.currentUser) throw new Error("You must be signed in.");
-      const token = await auth.currentUser.getIdToken();
+      if (!auth.currentUser) {
+        throw new Error("You must be signed in as an admin");
+      }
+      const idToken = await auth.currentUser.getIdToken();
       const response = await fetch("/api/delete-user", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({ userId: userId }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (data.success) {
         alert("User deleted successfully");

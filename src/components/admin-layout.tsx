@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Sidebar } from "@/components/sidebar";
 import { Bell, Search, User, Loader2, XCircle } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { auth, db } from "@/lib/firebase";
-import { onAuthStateChanged } from "firebase/auth";
+import { isAdminUser } from "@/lib/admin-check";
+import { onAuthStateChanged, signOut } from "firebase/auth";
 import {
   collection,
   query,
@@ -27,20 +28,60 @@ export default function AdminLayout({
   const router = useRouter();
   const pathname = usePathname();
 
+  // uid of the signed-in user once confirmed as an admin, so navigation
+  // doesn't repeat the Firestore lookup.
+  const confirmedAdminUid = useRef<string | null>(null);
+  // Set while signing out a non-admin, so the redirect says why.
+  const deniedSignOut = useRef(false);
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    let cancelled = false;
+
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       const isAuthPath = pathname.startsWith("/auth");
       const isRootPath = pathname === "/";
 
-      if (!currentUser && !isAuthPath && !isRootPath) {
-        router.push("/auth/login");
-      } else {
-        setUser(currentUser);
+      if (!currentUser) {
+        const denied = deniedSignOut.current;
+        deniedSignOut.current = false;
+        confirmedAdminUid.current = null;
+        setUser(null);
+        setLoading(false);
+        if (!isAuthPath && !isRootPath) {
+          router.replace(denied ? "/auth/login?denied=1" : "/auth/login");
+        }
+        return;
       }
+
+      // The login and signup pages run their own admin flow: leave them alone.
+      if (isAuthPath) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
+      if (confirmedAdminUid.current !== currentUser.uid) {
+        setLoading(true);
+        const admin = await isAdminUser(currentUser);
+        if (cancelled) return;
+        if (!admin) {
+          // Signing out fires this listener again with no user, which redirects.
+          confirmedAdminUid.current = null;
+          deniedSignOut.current = true;
+          await signOut(auth);
+          return;
+        }
+        confirmedAdminUid.current = currentUser.uid;
+      }
+
+      setUser(currentUser);
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [router, pathname]);
 
   useEffect(() => {
@@ -67,12 +108,27 @@ export default function AdminLayout({
           setNotifications((prev) => [newReport, ...prev]);
           setShowBadge(true);
 
-          // Trigger email notification via API
-          fetch("/api/notify-admin", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ report: newReport }),
-          }).catch((err) => console.error("Email notification failed:", err));
+          // Trigger email notification via API, as the signed-in admin
+          user
+            .getIdToken()
+            .then((idToken: string) =>
+              fetch("/api/notify-admin", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({ report: newReport }),
+              }),
+            )
+            .then((res: Response) => {
+              if (!res.ok) {
+                console.error("Email notification failed:", res.status);
+              }
+            })
+            .catch((err: unknown) =>
+              console.error("Email notification failed:", err),
+            );
         }
       });
     });
@@ -88,10 +144,13 @@ export default function AdminLayout({
     );
   }
 
+  // Login, signup and the landing page render without the console shell
+  // unless an admin is signed in.
   if (!user && (pathname.startsWith("/auth") || pathname === "/")) {
     return <>{children}</>;
   }
 
+  // Anyone else (signed out, or not an admin) is being redirected.
   if (!user) return null;
 
   return (

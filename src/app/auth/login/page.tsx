@@ -1,32 +1,36 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { auth, db, googleProvider } from '@/lib/firebase';
 import { signInWithEmailAndPassword, signInWithPopup, User } from 'firebase/auth';
-import { doc, getDoc, getDocs, query, collection, setDoc } from 'firebase/firestore';
+import { doc, getDocs, query, collection, setDoc } from 'firebase/firestore';
+import { isAdminUser } from '@/lib/admin-check';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck, Loader2, AlertCircle, X, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
+
+type DenyReason = 'limit' | 'not-admin';
 
 export default function LoginPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [showContactModal, setShowContactModal] = useState(false);
+    const [denyReason, setDenyReason] = useState<DenyReason | null>(null);
     const [isRedirecting, setIsRedirecting] = useState(false);
     const router = useRouter();
+
+    // The admin layout signs out non-admins and sends them here with ?denied=1.
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get('denied')) {
+            setError('This account does not have admin access.');
+        }
+    }, []);
 
     const checkAdminLimit = async () => {
         const q = query(collection(db, 'admin_users'));
         const snapshot = await getDocs(q);
         return snapshot.size;
-    };
-
-    const isAuthorizedAdmin = async (uid: string) => {
-        const docRef = doc(db, 'admin_users', uid);
-        const docSnap = await getDoc(docRef);
-        return docSnap.exists();
     };
 
     const simulateIndustrialRedirect = async (path: string) => {
@@ -35,27 +39,41 @@ export default function LoginPage() {
         router.push(path);
     };
 
-    const handleAuthAction = async (user: User) => {
-        const authorized = await isAuthorizedAdmin(user.uid);
+    // Sign a non-admin back out and explain why they can't enter the console.
+    const denyAccess = async (reason: DenyReason) => {
+        await auth.signOut().catch(() => {});
+        setIsRedirecting(false);
+        setDenyReason(reason);
+        setLoading(false);
+    };
 
-        if (authorized) {
+    const handleAuthAction = async (user: User) => {
+        if (await isAdminUser(user)) {
             await simulateIndustrialRedirect('/overview');
             return;
         }
 
-        const count = await checkAdminLimit();
-        if (count >= 2) {
-            await auth.signOut();
-            setShowContactModal(true);
-            setIsRedirecting(false);
-            return;
-        }
+        try {
+            // Firestore rules let only an existing admin list or create admin_users
+            // docs, so for anyone else these calls are refused with permission-denied.
+            const count = await checkAdminLimit();
+            if (count >= 2) {
+                await denyAccess('limit');
+                return;
+            }
 
-        // If limit not reached, register as new admin (fallback auto-reg)
-        await setDoc(doc(db, 'admin_users', user.uid), {
-            email: user.email,
-            createdAt: new Date().toISOString()
-        });
+            // If limit not reached, register as new admin (fallback auto-reg)
+            await setDoc(doc(db, 'admin_users', user.uid), {
+                email: user.email,
+                createdAt: new Date().toISOString()
+            });
+        } catch (err: any) {
+            if (err?.code === 'permission-denied') {
+                await denyAccess('not-admin');
+                return;
+            }
+            throw err;
+        }
         await simulateIndustrialRedirect('/overview');
     };
 
@@ -69,6 +87,8 @@ export default function LoginPage() {
             await handleAuthAction(userCredential.user);
         } catch (err: any) {
             console.error(err);
+            // Don't leave a half-finished sign-in signed in.
+            await auth.signOut().catch(() => {});
             setError(err.message || 'Authentication failed');
             setLoading(false);
         }
@@ -82,6 +102,7 @@ export default function LoginPage() {
             await handleAuthAction(result.user);
         } catch (err: any) {
             console.error(err);
+            await auth.signOut().catch(() => {});
             setError(err.message || 'Google Sign-In failed');
             setLoading(false);
         }
@@ -104,10 +125,10 @@ export default function LoginPage() {
             )}
 
             {/* Access Denied Modal */}
-            {showContactModal && (
+            {denyReason && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
                     <div className="bg-[#111] border border-white/10 p-8 rounded-3xl max-w-sm w-full relative animate-in fade-in zoom-in duration-300">
-                        <button onClick={() => setShowContactModal(false)} className="absolute top-4 right-4 text-white/40 hover:text-white transition-colors">
+                        <button onClick={() => setDenyReason(null)} className="absolute top-4 right-4 text-white/40 hover:text-white transition-colors">
                             <X className="h-5 w-5" />
                         </button>
                         <div className="flex flex-col items-center text-center space-y-4">
@@ -115,8 +136,12 @@ export default function LoginPage() {
                                 <AlertCircle className="h-8 w-8 text-primary" />
                             </div>
                             <h3 className="text-2xl font-black text-white uppercase tracking-tighter">Access Denied</h3>
-                            <p className="text-white/60 font-medium">Administrator limit reached. Please contact system owner for recruitment.</p>
-                            <button onClick={() => setShowContactModal(false)} className="w-full py-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl transition-all mt-4">Dismiss</button>
+                            <p className="text-white/60 font-medium">
+                                {denyReason === 'limit'
+                                    ? 'Administrator limit reached. Please contact system owner for recruitment.'
+                                    : 'This account is not an administrator. Ask an existing admin to grant access.'}
+                            </p>
+                            <button onClick={() => setDenyReason(null)} className="w-full py-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl transition-all mt-4">Dismiss</button>
                         </div>
                     </div>
                 </div>

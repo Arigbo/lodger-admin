@@ -1,39 +1,32 @@
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
-import { AdminAuthError, requireAdmin } from '@/lib/require-admin';
+import { jsonError, requireAdmin } from '@/lib/require-admin';
 
-/** Deletes a user's Firebase Auth account and Firestore profile. Admins only. */
 export async function POST(request: Request) {
     try {
-        let caller;
-        try {
-            caller = await requireAdmin(request);
-        } catch (authError) {
-            if (authError instanceof AdminAuthError) {
-                return NextResponse.json({ success: false, error: authError.message }, { status: authError.status });
-            }
-            throw authError;
-        }
+        // 1-2. Only a signed-in admin may delete users.
+        const { caller, response } = await requireAdmin(request);
+        if (response) return response;
+        // requireAdmin has already checked that Firebase Admin is initialized.
+        const auth = adminAuth!;
+        const db = adminDb!;
 
         const { userId } = await request.json().catch(() => ({}));
 
-        if (typeof userId !== 'string' || !userId || userId.includes('/')) {
-            return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
+        // A '/' would make doc(userId) point at a different path.
+        if (!userId || typeof userId !== 'string' || userId.includes('/')) {
+            return jsonError('User ID is required', 400);
         }
+
         if (userId === caller.uid) {
-            return NextResponse.json({ success: false, error: 'You cannot delete your own admin account here.' }, { status: 400 });
+            return jsonError('You cannot delete your own admin account', 400);
         }
 
-        console.log(`--- SECURE USER DELETION TRIGGERED: ${userId} by admin ${caller.uid} ---`);
+        console.log(`--- SECURE USER DELETION TRIGGERED: ${userId} by ${caller.uid} ---`);
 
-        if (!adminAuth || !adminDb) {
-            console.error('Firebase Admin not initialized. Check environment variables.');
-            return NextResponse.json({ success: false, error: 'Internal Server Error: Database not available' }, { status: 500 });
-        }
-
-        // 1. Delete from Firebase Auth
+        // 3. Delete from Firebase Auth
         try {
-            await adminAuth.deleteUser(userId);
+            await auth.deleteUser(userId);
             console.log(`Successfully deleted user ${userId} from Firebase Auth`);
         } catch (authError: any) {
             // If user doesn't exist in Auth, we might still want to delete the Doc
@@ -43,18 +36,18 @@ export async function POST(request: Request) {
             }
         }
 
-        // 2. Delete from Firestore
-        const userRef = adminDb.collection('users').doc(userId);
+        // 4. Delete from Firestore
+        const userRef = db.collection('users').doc(userId);
         await userRef.collection('private').doc('details').delete();
         await userRef.delete();
         console.log(`Successfully deleted user ${userId} document from Firestore`);
 
-        // 3. INTEGRATION POINT: Send notification email
+        // 5. INTEGRATION POINT: Send notification email
         // Logic for sending email to deleted user (if email available) can be added here.
 
         return NextResponse.json({ success: true, message: 'User deleted from Auth and Firestore' });
     } catch (error: any) {
         console.error('Secure Deletion API Error:', error);
-        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+        return jsonError(error.message, 500);
     }
 }

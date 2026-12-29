@@ -5,15 +5,18 @@ import { auth, db, googleProvider } from '@/lib/firebase';
 import { createUserWithEmailAndPassword, signInWithPopup, User } from 'firebase/auth';
 import { doc, setDoc, query, collection, getDocs } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
+import { isAdminUser } from '@/lib/admin-check';
 import { ShieldCheck, Loader2, AlertCircle, X, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
+
+type DenyReason = 'limit' | 'not-admin';
 
 export default function SignupPage() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [showContactModal, setShowContactModal] = useState(false);
+    const [denyReason, setDenyReason] = useState<DenyReason | null>(null);
     const [isRedirecting, setIsRedirecting] = useState(false);
     const router = useRouter();
 
@@ -29,19 +32,40 @@ export default function SignupPage() {
         router.push(path);
     };
 
+    // Sign the new account back out and explain why it can't enter the console.
+    // The account itself is kept: it may be a real Lodger user's (Google sign-in).
+    const denyAccess = async (reason: DenyReason) => {
+        await auth.signOut().catch(() => {});
+        setDenyReason(reason);
+        setLoading(false);
+    };
+
     const handleSignup = async (user: User) => {
-        const count = await checkAdminLimit();
-        if (count >= 2) {
-            await auth.signOut();
-            setShowContactModal(true);
-            setLoading(false);
+        if (await isAdminUser(user)) {
+            await simulateIndustrialRedirect('/overview');
             return;
         }
 
-        await setDoc(doc(db, 'admin_users', user.uid), {
-            email: user.email,
-            createdAt: new Date().toISOString()
-        });
+        try {
+            // Firestore rules let only an existing admin list or create admin_users
+            // docs, so for anyone else these calls are refused with permission-denied.
+            const count = await checkAdminLimit();
+            if (count >= 2) {
+                await denyAccess('limit');
+                return;
+            }
+
+            await setDoc(doc(db, 'admin_users', user.uid), {
+                email: user.email,
+                createdAt: new Date().toISOString()
+            });
+        } catch (err: any) {
+            if (err?.code === 'permission-denied') {
+                await denyAccess('not-admin');
+                return;
+            }
+            throw err;
+        }
         await simulateIndustrialRedirect('/overview');
     };
 
@@ -50,18 +74,13 @@ export default function SignupPage() {
         setLoading(true);
         setError('');
 
-        const count = await checkAdminLimit();
-        if (count >= 2) {
-            setShowContactModal(true);
-            setLoading(false);
-            return;
-        }
-
         try {
             const userCredential = await createUserWithEmailAndPassword(auth, email, password);
             await handleSignup(userCredential.user);
         } catch (err: any) {
             console.error(err);
+            // Don't leave a half-finished signup signed in.
+            await auth.signOut().catch(() => {});
             setError(err.message || 'Registration failed');
             setLoading(false);
         }
@@ -75,6 +94,7 @@ export default function SignupPage() {
             await handleSignup(result.user);
         } catch (err: any) {
             console.error(err);
+            await auth.signOut().catch(() => {});
             setError(err.message || 'Google Sign-Up failed');
             setLoading(false);
         }
@@ -97,19 +117,23 @@ export default function SignupPage() {
             )}
 
             {/* Access Denied Modal */}
-            {showContactModal && (
+            {denyReason && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
                     <div className="bg-[#111] border border-white/10 p-8 rounded-3xl max-w-sm w-full relative animate-in fade-in zoom-in duration-300">
-                        <button onClick={() => setShowContactModal(false)} className="absolute top-4 right-4 text-white/40 hover:text-white transition-colors">
+                        <button onClick={() => setDenyReason(null)} className="absolute top-4 right-4 text-white/40 hover:text-white transition-colors">
                             <X className="h-5 w-5" />
                         </button>
                         <div className="flex flex-col items-center text-center space-y-4">
                             <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center mb-2">
                                 <AlertCircle className="h-8 w-8 text-primary" />
                             </div>
-                            <h3 className="text-2xl font-black text-white uppercase tracking-tighter">System Locked</h3>
-                            <p className="text-white/60 font-medium">Administrator quota reached. New registrations are currently suspended.</p>
-                            <button onClick={() => setShowContactModal(false)} className="w-full py-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl transition-all mt-4">Dismiss</button>
+                            <h3 className="text-2xl font-black text-white uppercase tracking-tighter">{denyReason === 'limit' ? 'System Locked' : 'Access Denied'}</h3>
+                            <p className="text-white/60 font-medium">
+                                {denyReason === 'limit'
+                                    ? 'Administrator quota reached. New registrations are currently suspended.'
+                                    : 'This account is not an administrator. Ask an existing admin to grant access.'}
+                            </p>
+                            <button onClick={() => setDenyReason(null)} className="w-full py-3 bg-white/10 hover:bg-white/20 text-white font-bold rounded-xl transition-all mt-4">Dismiss</button>
                         </div>
                     </div>
                 </div>
