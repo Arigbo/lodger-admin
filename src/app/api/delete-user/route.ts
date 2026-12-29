@@ -13,7 +13,8 @@ export async function POST(request: Request) {
 
         const { userId } = await request.json().catch(() => ({}));
 
-        if (!userId || typeof userId !== 'string') {
+        // A '/' would make doc(userId) point at a different path.
+        if (!userId || typeof userId !== 'string' || userId.includes('/')) {
             return jsonError('User ID is required', 400);
         }
 
