@@ -1,15 +1,30 @@
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { AdminAuthError, requireAdmin } from '@/lib/require-admin';
 
+/** Deletes a user's Firebase Auth account and Firestore profile. Admins only. */
 export async function POST(request: Request) {
     try {
-        const { userId } = await request.json();
-
-        if (!userId) {
-            return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
+        let caller;
+        try {
+            caller = await requireAdmin(request);
+        } catch (authError) {
+            if (authError instanceof AdminAuthError) {
+                return NextResponse.json({ success: false, error: authError.message }, { status: authError.status });
+            }
+            throw authError;
         }
 
-        console.log(`--- SECURE USER DELETION TRIGGERED: ${userId} ---`);
+        const { userId } = await request.json().catch(() => ({}));
+
+        if (typeof userId !== 'string' || !userId || userId.includes('/')) {
+            return NextResponse.json({ success: false, error: 'User ID is required' }, { status: 400 });
+        }
+        if (userId === caller.uid) {
+            return NextResponse.json({ success: false, error: 'You cannot delete your own admin account here.' }, { status: 400 });
+        }
+
+        console.log(`--- SECURE USER DELETION TRIGGERED: ${userId} by admin ${caller.uid} ---`);
 
         if (!adminAuth || !adminDb) {
             console.error('Firebase Admin not initialized. Check environment variables.');
@@ -29,7 +44,9 @@ export async function POST(request: Request) {
         }
 
         // 2. Delete from Firestore
-        await adminDb.collection('users').doc(userId).delete();
+        const userRef = adminDb.collection('users').doc(userId);
+        await userRef.collection('private').doc('details').delete();
+        await userRef.delete();
         console.log(`Successfully deleted user ${userId} document from Firestore`);
 
         // 3. INTEGRATION POINT: Send notification email

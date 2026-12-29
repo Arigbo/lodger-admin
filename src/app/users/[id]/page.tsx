@@ -32,6 +32,7 @@ import {
   Building2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { setUserBanned, withPrivateDetails } from "@/lib/user-private";
 
 interface UserProfile {
   id: string;
@@ -75,7 +76,10 @@ export default function UserProfilePage() {
           return;
         }
 
-        const userData = { id: userDoc.id, ...userDoc.data() } as UserProfile;
+        // Email and the ban flag are in the user's private details.
+        const [userData] = await withPrivateDetails([
+          { id: userDoc.id, ...userDoc.data() } as UserProfile,
+        ]);
         setUser(userData);
 
         // Fetch user stats
@@ -160,7 +164,7 @@ export default function UserProfilePage() {
     )
       return;
     try {
-      await updateDoc(doc(db, "users", userId), { banned: !user.banned });
+      await setUserBanned(userId, !user.banned);
 
       if (!user.banned) {
         // If we're banning them
@@ -201,9 +205,14 @@ export default function UserProfilePage() {
     )
       return;
     try {
+      if (!auth.currentUser) throw new Error("You must be signed in.");
+      const token = await auth.currentUser.getIdToken();
       const response = await fetch("/api/delete-user", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ userId: userId }),
       });
 
