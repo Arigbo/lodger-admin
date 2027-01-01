@@ -15,12 +15,16 @@ import {
   Building2,
   ShieldCheck,
   MessageSquare,
+  ClipboardCheck,
+  BadgeCheck,
 } from "lucide-react";
 
 const menuItems = [
   { name: "Overview", icon: LayoutDashboard, href: "/overview" },
   { name: "Users", icon: Users, href: "/users" },
   { name: "Leases", icon: FileText, href: "/leases" },
+  { name: "Review queue", icon: ClipboardCheck, href: "/review" },
+  { name: "Verification", icon: BadgeCheck, href: "/verification" },
   { name: "Moderation", icon: AlertCircle, href: "/moderation" },
   { name: "Messages", icon: MessageSquare, href: "/messages" },
   { name: "Broadcast", icon: Send, href: "/broadcast" },
