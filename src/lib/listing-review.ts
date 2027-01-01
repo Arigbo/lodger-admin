@@ -24,9 +24,17 @@ export type ReviewListing = {
   rentPeriod?: 'month' | 'year';
   landlordId: string;
   images?: string[];
+  videos?: string[];
   location?: { address?: string; city?: string; state?: string; school?: string; lat?: number | null; lng?: number | null };
   moderationStatus?: ModerationStatus;
-  verification?: { reasons?: string[]; decidedBy?: 'checks' | 'admin'; checkedAt?: string; photoCheck?: 'run' | 'not_run' };
+  verification?: {
+    reasons?: string[];
+    decidedBy?: 'checks' | 'admin';
+    checkedAt?: string;
+    photoCheck?: 'run' | 'not_run';
+    /** Only when the listing has videos (checked from a few frames of each). */
+    videoCheck?: 'run' | 'not_run';
+  };
   createdAt?: string;
   updatedAt?: string;
 };

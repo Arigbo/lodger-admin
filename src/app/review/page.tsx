@@ -10,7 +10,7 @@ import { REPORT_REASON_LABELS, type CheckResult, type ListingReport, type Review
 
 const MAIN_SITE = process.env.NEXT_PUBLIC_MAIN_SITE_URL || "https://lodger-ancient.vercel.app";
 
-type ChecksDoc = { checks?: CheckResult[]; tier?: string; photoReview?: string; reviewedBy?: unknown };
+type ChecksDoc = { checks?: CheckResult[]; tier?: string; photoReview?: string; videoReview?: string | null; reviewedBy?: unknown };
 type QueueItem = ReviewListing & { checksDoc: ChecksDoc | null };
 
 const outcomeStyle: Record<string, string> = {
@@ -137,6 +137,10 @@ export default function ReviewQueuePage() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={src} alt="" className="h-32 w-48 rounded-xl object-cover" />
                 </a>
+              ))}
+              {/* Videos: the automatic check only saw a few frames, so watch them when the Videos check is flagged. */}
+              {(item.videos ?? []).map((src, i) => (
+                <video key={src} src={src} controls preload="metadata" aria-label={`Video ${i + 1}`} className="h-32 w-48 shrink-0 rounded-xl bg-black object-cover" />
               ))}
             </div>
 
